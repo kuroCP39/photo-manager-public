@@ -122,6 +122,32 @@ export async function refreshMedia() {
 }
 
 
+/**
+ * 複数選択モードを切り替える
+ * @param {boolean} enabled
+ */
+export function changeMediaSelectionMode(enabled) {
+    if (isSelectionMode === enabled) {
+        return;
+    }
+
+    setSelectionMode(enabled);
+
+    if (mediaSelectionToolbar) {
+        mediaSelectionToolbar.hidden = !enabled;
+    }
+
+    if (mediaSelectionButton) {
+        mediaSelectionButton.textContent = enabled
+            ? "✕ 選択終了"
+            : "☑ 選択";
+    }
+
+    refreshMediaSelectionUI();
+}
+
+
+
 // ============================================================
 // イベント
 // ============================================================
@@ -151,6 +177,7 @@ export function initMediaEvents() {
     }
 
 
+
     // ----------------------------
     // 選択モード
     // ----------------------------
@@ -159,26 +186,13 @@ export function initMediaEvents() {
         mediaSelectionButton.addEventListener(
             "click",
             () => {
-
-                const nextMode =
-                    !isSelectionMode;
-
-                setSelectionMode(
-                    nextMode
+                changeMediaSelectionMode(
+                    !isSelectionMode
                 );
-
-                mediaSelectionToolbar.hidden =
-                    !nextMode;
-
-                mediaSelectionButton.textContent =
-                    nextMode
-                        ? "✕ 選択終了"
-                        : "☑ 選択";
-
-                refreshMediaSelectionUI();
             }
         );
     }
+
 
 
     // ----------------------------

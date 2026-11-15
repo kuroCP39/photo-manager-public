@@ -441,3 +441,17 @@
         padding-bottom: 230px;
     }
 }
+
+
+/* 長押し操作を有効にしつつ、通常のスクロールを許可 */
+.media-item {
+    touch-action: pan-y;
+    -webkit-touch-callout: none;
+}
+
+/* 画像のドラッグ・長押しメニューを抑制 */
+.media-preview img {
+    -webkit-user-drag: none;
+    user-select: none;
+    -webkit-user-select: none;
+}
