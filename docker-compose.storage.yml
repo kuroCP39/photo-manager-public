@@ -1,0 +1,39 @@
+# Optional host-storage integration. Always use this together with docker-compose.yml.
+services:
+  photo-manager:
+    volumes:
+      - type: bind
+        source: /mnt/photo-hdd/Memory
+        target: /data/Memory
+        bind:
+          create_host_path: false
+  photo-manager-scan:
+    volumes:
+      - type: bind
+        source: /mnt/photo-hdd/Memory
+        target: /data/Memory
+        bind:
+          create_host_path: false
+  photo-manager-admin:
+    image: photo-manager-app:latest
+    container_name: photo-manager-admin
+    user: "1000:1003"
+    env_file:
+      - .env
+    environment:
+      PORT: 3001
+      DATABASE_PATH: /app/data/photo-manager.db
+      HDD_CONTROL_SOCKET: /run/photo-manager-hdd/control.sock
+    command: ["node", "storage-admin-server.js"]
+    volumes:
+      - ./data:/app/data
+      - type: bind
+        source: /run/photo-manager-hdd
+        target: /run/photo-manager-hdd
+        read_only: true
+        bind:
+          create_host_path: false
+    restart: unless-stopped
+  nginx:
+    volumes:
+      - ./nginx/storage-admin.conf:/etc/nginx/conf.d/default.conf:ro
