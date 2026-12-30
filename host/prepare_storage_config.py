@@ -1,6 +1,6 @@
 import json, os, re, stat, subprocess, sys
 from pathlib import Path
-from deployment_config import deployment, SUPPORTED_FS
+from deployment_config import resolve_compose, SUPPORTED_FS
 
 def cmd(args):
     p=subprocess.run(args,capture_output=True,text=True,check=True)
@@ -20,8 +20,7 @@ def block_parent(source):
     parent=cmd(["lsblk","-dn","-o","PKNAME",source])
     return parent or Path(source).resolve().name
 
-def prepare(compose,project,user):
-    cfg=deployment(compose)
+def prepare(cfg,project,user):
     media,data=Path(cfg["media_path"]),Path(cfg["data_path"])
     if not media.is_dir() or not data.is_dir():raise ValueError("写真・DBディレクトリを先に用意してください。")
     if media.resolve()!=media or data.resolve()!=data:raise ValueError("シンボリックリンクではない実パスを設定してください。")
@@ -50,5 +49,5 @@ def prepare(compose,project,user):
     return dict(cfg,project=project,user=user,uuid=uuid,mount_path=str(target),fstype=mount["fstype"])
 
 if __name__=="__main__":
-    try: print(json.dumps(prepare(json.load(sys.stdin),sys.argv[1],sys.argv[2])))
+    try: print(json.dumps(prepare(resolve_compose(sys.argv[3:],cwd=sys.argv[1]),sys.argv[1],sys.argv[2])))
     except Exception as e: raise SystemExit("HDD setup refused: "+str(e))

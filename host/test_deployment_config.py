@@ -1,5 +1,6 @@
-import copy, unittest
-from deployment_config import deployment
+import copy, json, subprocess, unittest
+from unittest.mock import patch
+from deployment_config import deployment, resolve_compose, PROBE_SERVICE, PROBE
 
 def bind(source,target,ro=False):
     return {"type":"bind","source":source,"target":target,"read_only":ro,"bind":{"create_host_path":False}}
@@ -33,6 +34,58 @@ class TestDeployment(unittest.TestCase):
     def test_auto_created_media_rejected(self):
         c=fixture();c["services"]["photo-manager"]["volumes"][0]["bind"]["create_host_path"]=True
         with self.assertRaises(ValueError):deployment(c)
+    def rendered_config(self, missing_false, unsafe=False, malformed=False):
+        c=fixture()
+        probe=[bind("/",t) for t in ("/probe-false","/probe-true","/probe-short")]
+        probe[1]["bind"]["create_host_path"]=True
+        probe[2]["bind"]["create_host_path"]=True
+        c["services"][PROBE_SERVICE]={"volumes":probe}
+        if unsafe:
+            c["services"]["photo-manager"]["volumes"][0]["bind"]["create_host_path"]=True
+        for service in c["services"].values():
+            for volume in service["volumes"]:
+                if volume["bind"]["create_host_path"] is (not missing_false):
+                    del volume["bind"]["create_host_path"]
+        if malformed:
+            probe[1]["bind"]["create_host_path"]=None
+        return c
+
+    def check_rendered(self,c):
+        command=["docker","compose","-f","docker-compose.yml"]
+        with patch("deployment_config.subprocess.run",return_value=subprocess.CompletedProcess(command,0,json.dumps(c),"")) as run:
+            result=resolve_compose(command)
+            self.assertEqual(run.call_args.args[0],command+["-f","-","config","--format","json"])
+            self.assertEqual(json.loads(run.call_args.kwargs["input"]),PROBE)
+            return result
+
+    def test_legacy_false_omitted(self):
+        c=self.rendered_config(True)
+        del c["services"]["photo-manager"]["volumes"][0]["bind"]
+        self.assertEqual(self.check_rendered(c)["media_path"],"/mnt/custom/Photos")
+
+    def test_new_true_omitted(self):
+        self.assertEqual(self.check_rendered(self.rendered_config(False))["media_path"],"/mnt/custom/Photos")
+
+    def test_legacy_true_rejected(self):
+        with self.assertRaisesRegex(ValueError,"Unsafe bind mount"):
+            self.check_rendered(self.rendered_config(True,unsafe=True))
+
+    def test_new_omitted_true_rejected(self):
+        with self.assertRaisesRegex(ValueError,"Unsafe bind mount"):
+            self.check_rendered(self.rendered_config(False,unsafe=True))
+
+    def test_probe_invalid_rejected(self):
+        with self.assertRaises(ValueError):
+            self.check_rendered(self.rendered_config(True,malformed=True))
+
+    def test_unprobed_missing_rejected(self):
+        c=fixture();del c["services"]["photo-manager"]["volumes"][0]["bind"]
+        with self.assertRaisesRegex(ValueError,"Unsafe bind mount"):deployment(c)
+
+    def test_bind_flag_not_boolean_rejected(self):
+        c=fixture();c["services"]["photo-manager"]["volumes"][0]["bind"]["create_host_path"]=0
+        with self.assertRaises(ValueError):deployment(c)
+
     def test_admin_socket_rw_rejected(self):
         c=fixture();c["services"]["photo-manager-admin"]["volumes"][1]["read_only"]=False
         with self.assertRaises(ValueError):deployment(c)
