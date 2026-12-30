@@ -167,10 +167,7 @@ def assert_deployment_unchanged():
     spec = importlib.util.spec_from_file_location("deployment_config", helper_path)
     helper = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(helper)
-    result = run(COMPOSE + ["config", "--format", "json"], timeout=20, check=False)
-    if result.returncode:
-        raise RuntimeError("Compose設定を解決できません。")
-    effective = helper.deployment(json.loads(result.stdout))
+    effective = helper.resolve_compose(COMPOSE, env=ENV)
     if any(effective[k] != CFG[k] for k in effective):
         raise RuntimeError("設定が変更されました。HDD管理サービスを再インストールしてください。")
 

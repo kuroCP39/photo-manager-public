@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Read-only, deliberately prints no credentials from Compose config."""
-import argparse, importlib.util, json, subprocess, sys
+import argparse, importlib.util, sys
 from pathlib import Path
 
 def main():
@@ -13,10 +13,7 @@ def main():
     helper=importlib.util.module_from_spec(spec);spec.loader.exec_module(helper)
     command=["docker","compose","--project-directory",str(project),"--env-file",str(project/".env"),"-f",str(project/"docker-compose.yml")]
     if args.storage_admin:command+=["-f",str(project/"docker-compose.storage.yml")]
-    command+=["config","--format","json"]
-    result=subprocess.run(command,cwd=project,capture_output=True,text=True)
-    if result.returncode:raise ValueError("Compose設定を解決できません。docker compose config --quiet で確認してください。")
-    config=helper.deployment(json.loads(result.stdout),require_admin=args.storage_admin)
+    config=helper.resolve_compose(command,cwd=project,require_admin=args.storage_admin)
     media,data=Path(config["media_path"]),Path(config["data_path"])
     if not media.is_dir() or not data.is_dir():raise ValueError("写真・DBディレクトリがありません（自動生成しません）。")
     if media.resolve()==data.resolve() or media.resolve() in data.resolve().parents or data.resolve() in media.resolve().parents:

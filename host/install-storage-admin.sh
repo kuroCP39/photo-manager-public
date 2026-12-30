@@ -11,7 +11,7 @@ done
 runuser -u "$USER_NAME" -- docker info --format '{{.ServerVersion}}' >/dev/null || fail 'Dockerを利用できません。'
 # Resolve using the same .env and project directory as the broker; never print raw config (credentials are present).
 compose=(runuser -u "$USER_NAME" -- docker compose --project-directory "$PROJECT" --env-file "$PROJECT/.env" -f "$PROJECT/docker-compose.yml" -f "$PROJECT/docker-compose.storage.yml")
-config=$("${compose[@]}" config --format json | python3 "$PROJECT/host/prepare_storage_config.py" "$PROJECT" "$USER_NAME") || fail 'ストレージ設定の確認に失敗しました。'
+config=$(python3 "$PROJECT/host/prepare_storage_config.py" "$PROJECT" "$USER_NAME" "${compose[@]}") || fail 'ストレージ設定の確認に失敗しました。'
 PROJECT_NAME=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["project_name"])' <<< "$config")
 # Existing containers may be absent on a new server. If present, verify their project and mounts.
 for container in photo-manager photo-manager-scan photo-manager-backup photo-manager-admin; do
