@@ -4,11 +4,11 @@ Photo Managerの既存ログインと同一URL（通常 :8080）でHDD管理が�
 
 ## 対応環境
 
-- Ubuntu/systemd、Docker Compose V2、NTFS3
-- ホストのHDDマウント先: /mnt/photo-hdd（fstab に UUID=... で設定）
-- メディア: /mnt/photo-hdd/Memory
+- Linux/systemd、Docker Compose V2、専用のUUID付きマウント（ntfs3/ext4/xfs/exfat）
+- ホストのHDDマウント先・メディアパスは .env の PHOTO_MEDIA_PATH と実マウントから特定（fstab に UUID=... を設定）
+- DBとアプリ本体は取り外すディスクとは別の物理ストレージに配置
 - 既存の認証用 .env、SQLite DB、HDDマーカーを利用
-- 既存のUID 1000/GID 1003を利用。rootless Docker・ユーザー名前空間の再マップは未対応
+- PHOTO_UID/GIDで非rootコンテナIDを指定。rootless Docker・ユーザー名前空間の再マップは未対応
 - 既存の写真管理ユーザーのみが取り外しを行うことを想定。別の管理者権限は現状の認証構成では分離されていません。
 
 通常の `docker-compose.yml` だけを利用する環境では、追加機能は有効になりません。
@@ -31,19 +31,22 @@ HDDを正常に読み書きできる状態で接続し、Photo Managerの既存�
 
 ```bash
 cd ~/photo-manager
-findmnt /mnt/photo-hdd
+python3 scripts/check-deployment.py --storage-admin
 sudo bash host/install-storage-admin.sh
-docker compose -f docker-compose.yml -f docker-compose.storage.yml up -d --build
+docker compose --env-file .env -f docker-compose.yml -f docker-compose.storage.yml up -d --build
 ```
 
 インストーラーが異なるプロジェクト名を表示した場合は、表示された -p オプションを使用してください。HDDのUUIDはホストで取得し、公開リポジトリに書き込みません。
 
 Photo Manager のいつものURLを開き、従来のユーザーでログインしてください。ヘッダーの「ストレージ管理」からアクセスできます。直接開く場合は `/storage-admin/` です。HDDを安全に取り外したあとも、トップページは管理画面へ転送され、ログインも利用可能です。
 
+設定を変更した場合はホストアダプターを再インストールしてください。設定の不一致時は操作を拒否します。
+新規構築・移行は [DEPLOYMENT.md](DEPLOYMENT.md) を参照。ホストアダプターは専用の直接マウントされたブロックデバイス向けで、NASやOSの起動ディスクは対象外です。HDDを他のアプリやコンテナと共用しないでください。
+
 ## 操作
 
 - 安全な取り外し: 対象HDDを確認、photo-manager / photo-manager-scan を停止して実行状態を検査、sync -f、通常 umount を実施。成功時だけ取り外せます。管理画面・Nginx・バックアップは止めません。
-- 再接続・起動: UUID と fstab を検査し、既存の正しいマウントは通常アンマウント、再マウント、読み書き可能なNTFS3とマーカーを確認して、HDD依存の2コンテナのみ再作成。
+- 再接続・起動: UUID と fstab を検査し、既存の正しいマウントは通常アンマウント、再マウント、設定されたファイルシステム・読み書き可能なマウントとマーカーを確認して、HDD依存の2コンテナのみ再作成。
 - 失敗時には強制/遅延アンマウントやファイルシステム修復をしません。ファイル転送中は操作しないでください。コンテナ停止には60秒の猶予を設定していますが、それを超える処理は停止される可能性があります。
 - 既存の unless-stopped 設定を維持しています。手動停止済みのサービスは再起動では自動開始されません。強制切断に対する自動監視は含みません。
 - 管理画面は既存の通信方式を利用します。既存URLがHTTPならLAN上の通信自体は暗号化されません。信頼できるLANまたはTailscaleを使い、公開インターネットにポートを開放しないでください。

@@ -9,20 +9,23 @@ RUN apt-get update \
         g++ \
     && rm -rf /var/lib/apt/lists/*
 
+ARG APP_UID=1000
+ARG APP_GID=1003
+
 WORKDIR /app
 
 COPY package*.json ./
 
 RUN npm ci --omit=dev
 
-# アプリケーションファイルを適切な所有者でコピー
-COPY --chown=1000:1003 . .
+# アプリ本体は書き換え不要なのでroot所有のまま配置
+COPY . .
 
 # データディレクトリを作成
 RUN mkdir -p /app/data \
-    && chown 1000:1003 /app/data
+    && chown "$APP_UID:$APP_GID" /app/data
 
-USER 1000:1003
+USER ${APP_UID}:${APP_GID}
 
 ENV NODE_ENV=production
 ENV PORT=3000

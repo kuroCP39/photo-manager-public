@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -I
 """Root-only, fixed actions for photo-manager. Never executes browser input."""
 import socket
+import importlib.util
 import socketserver
 import struct
 import threading
@@ -11,8 +12,9 @@ import subprocess
 from pathlib import Path
 
 CONFIG_PATH = Path("/etc/photo-manager-hdd/config.json")
-MOUNT = Path("/mnt/photo-hdd")
-MARKER = MOUNT / "Memory/.photo-manager-storage-id"
+MOUNT = None
+MARKER = None
+FSTYPE = None
 SERVICES = {"photo-manager", "photo-manager-scan"}
 SERVICE_ARGS = sorted(SERVICES)
 SOCKET_DIR = Path("/run/photo-manager-hdd")
@@ -23,12 +25,15 @@ COMPOSE = None
 CFG = None
 
 def configure(config):
-    global DEVICE, COMPOSE, CFG
+    global DEVICE, COMPOSE, CFG, MOUNT, MARKER, FSTYPE
     CFG = config
+    MOUNT = Path(config["mount_path"])
+    MARKER = Path(config["media_path"]) / ".photo-manager-storage-id"
+    FSTYPE = config["fstype"]
     DEVICE = Path("/dev/disk/by-uuid") / config["uuid"]
     project = config["project"]
     COMPOSE = ["/usr/sbin/runuser", "-u", config["user"], "--", "/usr/bin/docker", "compose",
-               "--project-directory", project, "-p", config["project_name"],
+               "--project-directory", project, "--env-file", project+"/.env", "-p", config["project_name"],
                "-f", project+"/docker-compose.yml", "-f", project+"/docker-compose.storage.yml"]
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
 
@@ -56,7 +61,7 @@ def identity(info):
     if not stat.S_ISBLK(st.st_mode):
         return False
     mm = f"{os.major(st.st_rdev)}:{os.minor(st.st_rdev)}"
-    return (info["fstype"] == "ntfs3" and str(info["maj:min"]).strip() == mm
+    return (info["fstype"] == FSTYPE and str(info["maj:min"]).strip() == mm
             and Path(info["source"]).resolve() == DEVICE.resolve())
 
 def valid(info):
@@ -88,6 +93,15 @@ def status():
     return result
 
 def stop():
+    # Check running containers' real media source, not only desired Compose config.
+    for name in SERVICE_ARGS:
+        p = run(COMPOSE + ["ps", "-q", name])
+        for cid in p.stdout.split():
+            info = run(["/usr/sbin/runuser", "-u", CFG["user"], "--", "/usr/bin/docker", "inspect", "--format", "{{json .Mounts}}", cid])
+            mounts = json.loads(info.stdout)
+            matches = [m for m in mounts if m.get("Destination")=="/data/Memory"]
+            if len(matches)!=1 or matches[0].get("Source")!=CFG["media_path"]:
+                raise RuntimeError("既存コンテナの写真保存先が設定と一致しません。手動確認してください。")
     run(COMPOSE + ["stop", "-t", "60"] + SERVICE_ARGS, timeout=150)
     # Include restarting or otherwise active containers, not just running.
     p = run(COMPOSE + ["ps", "--all", "--format", "json"] + SERVICE_ARGS)
@@ -121,7 +135,7 @@ def eject():
 
 def fstab_matches():
     p = run(["findmnt", "--fstab", "-rn", "-M", str(MOUNT), "-o", "SOURCE,FSTYPE"], check=False)
-    return p.returncode == 0 and p.stdout.split() == ["UUID="+CFG["uuid"], "ntfs3"]
+    return p.returncode == 0 and p.stdout.split() == ["UUID="+CFG["uuid"], FSTYPE]
 
 def connect():
     if not DEVICE.exists():
@@ -148,12 +162,25 @@ def connect():
         raise
     return "HDDの再マウントと写真管理・スキャンの起動が完了しました。"
 
+def assert_deployment_unchanged():
+    helper_path = Path(__file__).with_name("deployment_config.py")
+    spec = importlib.util.spec_from_file_location("deployment_config", helper_path)
+    helper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(helper)
+    result = run(COMPOSE + ["config", "--format", "json"], timeout=20, check=False)
+    if result.returncode:
+        raise RuntimeError("Compose設定を解決できません。")
+    effective = helper.deployment(json.loads(result.stdout))
+    if any(effective[k] != CFG[k] for k in effective):
+        raise RuntimeError("設定が変更されました。HDD管理サービスを再インストールしてください。")
+
 def execute(action):
     if action not in {"status", "eject", "connect"}:
         return {"ok": False, "message": "許可されていない操作"}
     if not LOCK.acquire(blocking=False):
         return {"ok": False, "busy": True, "message": "処理中です。"}
     try:
+        assert_deployment_unchanged()
         if action == "status":
             return {"ok": True, **status()}
         result = {"ok": True, "message": {"eject": eject, "connect": connect}[action]()}

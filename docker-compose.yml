@@ -2,9 +2,13 @@
 services:
   photo-manager:
     image: photo-manager-app:latest
-    build: .
+    build:
+      context: .
+      args:
+        APP_UID: "${PHOTO_UID:-1000}"
+        APP_GID: "${PHOTO_GID:-1003}"
     container_name: photo-manager
-    user: "1000:1003"
+    user: "${PHOTO_UID:-1000}:${PHOTO_GID:-1003}"
 
     env_file:
       - .env
@@ -15,28 +19,47 @@ services:
       DATABASE_PATH: /app/data/photo-manager.db
 
     volumes:
-      - /mnt/photo-hdd/Memory:/data/Memory
-      - ./data:/app/data
+      - type: bind
+        source: "${PHOTO_MEDIA_PATH:-/mnt/photo-hdd/Memory}"
+        target: /data/Memory
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${PHOTO_DATA_PATH:-./data}"
+        target: /app/data
+        bind:
+          create_host_path: false
 
     restart: unless-stopped
 
   photo-manager-scan:
     image: photo-manager-app:latest
     container_name: photo-manager-scan
-    user: "1000:1003"
+    user: "${PHOTO_UID:-1000}:${PHOTO_GID:-1003}"
 
     environment:
       MEDIA_DIR: /data/Memory
       DATABASE_PATH: /app/data/photo-manager.db
+      SCAN_INTERVAL_SECONDS: "${PHOTO_SCAN_INTERVAL_SECONDS:-300}"
 
     volumes:
-      - /mnt/photo-hdd/Memory:/data/Memory
-      - ./data:/app/data
+      - type: bind
+        source: "${PHOTO_MEDIA_PATH:-/mnt/photo-hdd/Memory}"
+        target: /data/Memory
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${PHOTO_DATA_PATH:-./data}"
+        target: /app/data
+        bind:
+          create_host_path: false
 
     command:
       - /bin/sh
       - -c
       - |
+        case "$${SCAN_INTERVAL_SECONDS}" in ""|*[!0-9]*) echo "Invalid scan interval" >&2; exit 1;; esac
+        [ "$${SCAN_INTERVAL_SECONDS}" -ge 10 ] || exit 1
         sleep 60
         while true; do
           if node scan-media.js; then
@@ -44,7 +67,7 @@ services:
           else
             echo "Scan failed: skipping trash cleanup" >&2
           fi
-          sleep 300
+          sleep "$${SCAN_INTERVAL_SECONDS}"
         done
 
     restart: unless-stopped
@@ -54,22 +77,29 @@ services:
   photo-manager-backup:
     image: photo-manager-app:latest
     container_name: photo-manager-backup
-    user: "1000:1003"
+    user: "${PHOTO_UID:-1000}:${PHOTO_GID:-1003}"
 
     environment:
       DATABASE_PATH: /app/data/photo-manager.db
       BACKUP_DIR: /app/data/backups
+      BACKUP_INTERVAL_SECONDS: "${PHOTO_BACKUP_INTERVAL_SECONDS:-86400}"
 
     volumes:
-      - ./data:/app/data
+      - type: bind
+        source: "${PHOTO_DATA_PATH:-./data}"
+        target: /app/data
+        bind:
+          create_host_path: false
 
     command:
       - /bin/sh
       - -c
       - |
+        case "$${BACKUP_INTERVAL_SECONDS}" in ""|*[!0-9]*) echo "Invalid backup interval" >&2; exit 1;; esac
+        [ "$${BACKUP_INTERVAL_SECONDS}" -ge 60 ] || exit 1
         while true; do
           node backup-database.js
-          sleep 86400
+          sleep "$${BACKUP_INTERVAL_SECONDS}"
         done
 
     restart: unless-stopped
@@ -79,7 +109,10 @@ services:
     container_name: photo-manager-nginx
 
     ports:
-      - "8080:80"
+      - target: 80
+        published: "${PHOTO_HTTP_PORT:-8080}"
+        host_ip: "${PHOTO_HTTP_BIND:-0.0.0.0}"
+        protocol: tcp
 
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
