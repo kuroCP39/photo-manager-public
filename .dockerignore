@@ -1,14 +1,25 @@
-node_modules
-npm-debug.log
-
-.git
-.gitignore
-
+# Allowlist application source. Arbitrarily named host media/data folders must
+# not accidentally enter the image build context.
+**
+!Dockerfile
+!package.json
+!package-lock.json
+!*.js
+!test.sh
+!public/
+!public/**
+!routes/
+!routes/**
+!services/
+!services/**
+!utils/
+!utils/**
+!tests/
+!tests/**
 .env
 .env.*
-!.env.example
-
-data
-photo-manager.db
-photo-manager.db-wal
-photo-manager.db-shm
+**/*.db*
+**/.photo-manager-storage-id
+**/.thumbnails/
+**/.trash/
+**/.incoming/

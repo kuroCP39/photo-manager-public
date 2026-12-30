@@ -13,3 +13,7 @@ data/
 Memory/
 .thumbnails/
 .trash/
+
+# Deployment secrets and local backups
+.env.*
+!.env.example

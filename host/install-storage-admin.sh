@@ -4,30 +4,25 @@ set -euo pipefail
 fail(){ echo "ERROR: $*" >&2; exit 1; }
 PROJECT=$(cd "$(dirname -- "$0")/.." && pwd -P)
 USER_NAME=$SUDO_USER
-[[ -f "$PROJECT/docker-compose.yml" && -f "$PROJECT/docker-compose.storage.yml" ]] || fail 'PhotoManagerの統合版リポジトリで実行してください。'
-if systemctl is-active --quiet photo-hdd-watch.timer || systemctl is-enabled --quiet photo-hdd-watch.timer; then fail '以前の自動監視タイマーを停止・無効化してください。'; fi
-[[ "$(id -u "$USER_NAME")" == 1000 ]] || fail '現在のCompose設定（UID 1000）とホストユーザーのUIDが違います。'
-if systemctl is-active --quiet photo-hdd-panel.service || systemctl is-enabled --quiet photo-hdd-panel.service; then fail '以前の独立HDD管理画面を停止・無効化してください。'; fi
-mount_source=$(findmnt -rn -M /mnt/photo-hdd -o SOURCE) || fail 'インストール時は対象HDDをマウントしてください。'
-[[ "$(findmnt -rn -M /mnt/photo-hdd -o FSTYPE)" == ntfs3 ]] || fail 'NTFS3マウントが必要です。'
-UUID=$(blkid -s UUID -o value "$mount_source") || fail 'HDDのUUIDを確認できません。'
-[[ "$(findmnt --fstab -rn -M /mnt/photo-hdd -o SOURCE,FSTYPE)" == "UUID=$UUID ntfs3" ]] || fail '/etc/fstab のUUIDとNTFS3設定を確認してください。'
-[[ -f /mnt/photo-hdd/Memory/.photo-manager-storage-id && ! -L /mnt/photo-hdd/Memory/.photo-manager-storage-id ]] || fail 'HDD識別マーカーが必要です。'
-[[ "$(timeout 8 cat /mnt/photo-hdd/Memory/.photo-manager-storage-id)" == photo-manager-storage-v1 ]] || fail 'HDD識別マーカーが不正です。'
-PROJECT_NAME=$(runuser -u "$USER_NAME" -- docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' photo-manager) || fail '既存のphoto-managerコンテナが必要です。'
-[[ "$PROJECT_NAME" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || fail 'Composeプロジェクト名が不正です。'
-FILES=$(runuser -u "$USER_NAME" -- docker inspect --format '{{index .Config.Labels "com.docker.compose.project.config_files"}}' photo-manager)
-[[ "$FILES" == "$PROJECT/docker-compose.yml" || "$FILES" == "$PROJECT/docker-compose.yml,$PROJECT/docker-compose.storage.yml" ]] || fail "既存Composeファイルが想定と違います: $FILES"
-runuser -u "$USER_NAME" -- docker compose --project-directory "$PROJECT" -p "$PROJECT_NAME" -f "$PROJECT/docker-compose.yml" -f "$PROJECT/docker-compose.storage.yml" config --quiet
+[[ -f "$PROJECT/docker-compose.yml" && -f "$PROJECT/docker-compose.storage.yml" && -f "$PROJECT/.env" ]] || fail 'Composeと既存の .env が必要です。'
+for old in photo-hdd-watch.timer photo-hdd-panel.service; do
+  if systemctl is-active --quiet "$old" || systemctl is-enabled --quiet "$old"; then fail "以前の管理サービス $old を停止・無効化してください。"; fi
+done
+runuser -u "$USER_NAME" -- docker info --format '{{.ServerVersion}}' >/dev/null || fail 'Dockerを利用できません。'
+# Resolve using the same .env and project directory as the broker; never print raw config (credentials are present).
+compose=(runuser -u "$USER_NAME" -- docker compose --project-directory "$PROJECT" --env-file "$PROJECT/.env" -f "$PROJECT/docker-compose.yml" -f "$PROJECT/docker-compose.storage.yml")
+config=$("${compose[@]}" config --format json | python3 "$PROJECT/host/prepare_storage_config.py" "$PROJECT" "$USER_NAME") || fail 'ストレージ設定の確認に失敗しました。'
+PROJECT_NAME=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["project_name"])' <<< "$config")
+# Existing containers may be absent on a new server. If present, verify their project and mounts.
+for container in photo-manager photo-manager-scan photo-manager-backup photo-manager-admin; do
+  if raw=$(runuser -u "$USER_NAME" -- docker inspect "$container" 2>/dev/null); then
+    python3 "$PROJECT/host/validate_existing_container.py" "$PROJECT_NAME" "$PROJECT" "$container" "$config" <<< "$raw" || fail '既存コンテナと設定の不一致。旧構成を停止・削除してから更新してください（データは削除しない）。'
+  fi
+done
 install -d -m 0755 /etc/photo-manager-hdd /opt/photo-manager-hdd
 install -o root -g root -m 0755 "$PROJECT/host/hdd-broker.py" /opt/photo-manager-hdd/hdd-broker.py
-python3 - "$PROJECT" "$USER_NAME" "$PROJECT_NAME" "$UUID" <<'PY'
-import os,json,sys,tempfile
-cfg=dict(project=sys.argv[1],user=sys.argv[2],project_name=sys.argv[3],uuid=sys.argv[4],uid=1000,gid=1003)
-fd,temp=tempfile.mkstemp(dir="/etc/photo-manager-hdd")
-with os.fdopen(fd,"w") as f:json.dump(cfg,f)
-os.replace(temp,"/etc/photo-manager-hdd/config.json")
-PY
+install -o root -g root -m 0644 "$PROJECT/host/deployment_config.py" /opt/photo-manager-hdd/deployment_config.py
+python3 -c 'import os,json,sys,tempfile; cfg=json.load(sys.stdin); fd,p=tempfile.mkstemp(dir="/etc/photo-manager-hdd"); f=os.fdopen(fd,"w"); json.dump(cfg,f); f.close(); os.replace(p,"/etc/photo-manager-hdd/config.json")' <<< "$config"
 cat > /etc/systemd/system/photo-manager-hdd.service <<'UNIT'
 [Unit]
 Description=Photo Manager restricted HDD operation broker
@@ -56,4 +51,4 @@ done
 [[ -S /run/photo-manager-hdd/control.sock ]] || fail 'HDD管理ソケットの起動に失敗しました。journalctl -u photo-manager-hdd.service を確認してください。'
 systemctl is-active --quiet photo-manager-hdd.service || fail 'HDDサービスが起動していません。'
 echo 'Host broker installed. Compose stack not modified.'
-printf '次のコマンドを一般ユーザーで実行してください:\ncd %q\ndocker compose -p %q -f docker-compose.yml -f docker-compose.storage.yml up -d --build\n' "$PROJECT" "$PROJECT_NAME"
+printf '次のコマンドを一般ユーザーで実行してください:\ncd %q\ndocker compose --env-file .env -p %q -f docker-compose.yml -f docker-compose.storage.yml up -d --build\n' "$PROJECT" "$PROJECT_NAME"

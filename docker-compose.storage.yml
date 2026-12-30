@@ -1,23 +1,9 @@
 # Optional host-storage integration. Always use this together with docker-compose.yml.
 services:
-  photo-manager:
-    volumes:
-      - type: bind
-        source: /mnt/photo-hdd/Memory
-        target: /data/Memory
-        bind:
-          create_host_path: false
-  photo-manager-scan:
-    volumes:
-      - type: bind
-        source: /mnt/photo-hdd/Memory
-        target: /data/Memory
-        bind:
-          create_host_path: false
   photo-manager-admin:
     image: photo-manager-app:latest
     container_name: photo-manager-admin
-    user: "1000:1003"
+    user: "${PHOTO_UID:-1000}:${PHOTO_GID:-1003}"
     env_file:
       - .env
     environment:
@@ -26,7 +12,11 @@ services:
       HDD_CONTROL_SOCKET: /run/photo-manager-hdd/control.sock
     command: ["node", "storage-admin-server.js"]
     volumes:
-      - ./data:/app/data
+      - type: bind
+        source: "${PHOTO_DATA_PATH:-./data}"
+        target: /app/data
+        bind:
+          create_host_path: false
       - type: bind
         source: /run/photo-manager-hdd
         target: /run/photo-manager-hdd
